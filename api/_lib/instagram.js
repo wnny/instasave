@@ -123,17 +123,38 @@ const summary = (shortcode, items, extra = {}) => ({
   ...extra,
 });
 
+const extractCaption = (node) => {
+  const raw =
+    node?.edge_media_to_caption?.edges?.[0]?.node?.text ||
+    node?.caption?.text ||
+    '';
+  const trimmed = String(raw).trim();
+  return trimmed.length > 360 ? `${trimmed.slice(0, 360)}…` : trimmed;
+};
+
+const extractOwner = (node) => {
+  const o = node?.owner || node?.user;
+  if (!o?.username) return null;
+  return { username: o.username, fullName: o.full_name || '' };
+};
+
 // ---- single post --------------------------------------------------------
 async function postViaEmbed(shortcode) {
   const html = await getHtml(`https://www.instagram.com/p/${shortcode}/embed/captioned/`);
   const ctx = contextJson(html);
   const node = findKey(ctx, 'shortcode_media');
-  if (node) return mediaFromGraph(node);
+  if (node) {
+    return {
+      items: mediaFromGraph(node),
+      owner: extractOwner(node),
+      caption: extractCaption(node),
+    };
+  }
   // Newer embed layout: plain <video src> / <img class="EmbeddedMediaImage">
   const items = [];
   const vid = html.match(/"video_url":"([^"]+)"/);
   if (vid) items.push({ kind: 'video', url: JSON.parse(`"${vid[1]}"`), thumb: '', width: 0, height: 0 });
-  return items;
+  return { items, owner: null, caption: '' };
 }
 
 async function postViaGraphql(shortcode) {
@@ -150,15 +171,24 @@ async function postViaGraphql(shortcode) {
   const j = await r.json();
   const node = j?.data?.xdt_shortcode_media;
   if (!node) throw new Error('graphql empty');
-  return mediaFromGraph(node);
+  return {
+    items: mediaFromGraph(node),
+    owner: extractOwner(node),
+    caption: extractCaption(node),
+  };
 }
 
 export async function getPost(shortcode) {
   const errors = [];
   for (const fn of [postViaEmbed, postViaGraphql]) {
     try {
-      const items = await fn(shortcode);
-      if (items.length) return summary(shortcode, items);
+      const res = await fn(shortcode);
+      if (res.items.length) {
+        const extra = {};
+        if (res.owner) extra.owner = res.owner;
+        if (res.caption) extra.caption = res.caption;
+        return summary(shortcode, res.items, extra);
+      }
     } catch (e) {
       errors.push(e.message);
     }

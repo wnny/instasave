@@ -1,3 +1,4 @@
+import './style.css';
 import MediaApp from './MediaApp.svelte';
 import { mount } from 'svelte';
 
